@@ -14,6 +14,10 @@ on:
         description: "Archivar y subir a TestFlight (exige certificado + API key en secretos)"
         type: boolean
         default: false
+      package_ipa:
+        description: "Generar .ipa sin firmar para instalar con Sideloadly desde Windows"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -267,3 +271,69 @@ jobs:
             ${{ runner.temp }}/PolliStream.xcarchive/dSYMs
           if-no-files-found: ignore
           retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # 3) IPA SIN FIRMAR, para instalar desde Windows con Sideloadly y un Apple ID
+  #    gratuito (caduca a los 7 días). No necesita cuenta de desarrollador ni
+  #    certificados: compila para dispositivo y empaqueta el .app en un .ipa.
+  #    La firma la hace Sideloadly en tu PC al conectar el iPhone por USB.
+  # ---------------------------------------------------------------------------
+  ipa:
+    name: IPA sin firmar (Sideloadly)
+    if: github.event_name == 'workflow_dispatch' && inputs.package_ipa == true
+    runs-on: macos-15
+    timeout-minutes: 40
+    concurrency:
+      group: ios-ipa
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar XcodeGen
+        run: brew install xcodegen
+
+      - name: Generar proyecto
+        run: xcodegen generate --spec "$XCODEGEN_SPEC"
+
+      # Archivo para dispositivo real, sin firma. `archive` con
+      # CODE_SIGNING_ALLOWED=NO produce el .app completo; `-exportArchive`
+      # fallaría porque exige un perfil, así que el .ipa se arma a mano.
+      - name: Archivar sin firma
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project "$XCODE_PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/PolliStream.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}"
+
+      # Estructura obligatoria de un .ipa: Payload/<Nombre>.app
+      - name: Empaquetar .ipa
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/PolliStream.xcarchive/Products/Applications/PolliStream.app"
+          if [ ! -d "$APP" ]; then
+            echo "::error::No se generó PolliStream.app en el archivo. Revisa el log del paso anterior."
+            find "$RUNNER_TEMP/PolliStream.xcarchive" -maxdepth 4 -name "*.app"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry "PolliStream-unsigned.ipa" Payload
+          ls -lh "PolliStream-unsigned.ipa"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "Payload/PolliStream.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "Payload/PolliStream.app/Info.plist"
+
+      - name: Subir IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: PolliStream-unsigned-ipa-${{ github.run_number }}
+          path: ${{ runner.temp }}/ipa/PolliStream-unsigned.ipa
+          retention-days: 30
