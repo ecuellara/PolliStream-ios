@@ -1,0 +1,269 @@
+name: iOS
+
+# Flujo para un dueño sin Mac: todo se compila en runners macOS de GitHub.
+# El proyecto .xcodeproj NO se versiona: se genera con XcodeGen desde project.yml.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy_testflight:
+        description: "Archivar y subir a TestFlight (exige certificado + API key en secretos)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  XCODEGEN_SPEC: project.yml
+  XCODE_PROJECT: PolliStream.xcodeproj
+  SCHEME: PolliStream
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1) Compilación + tests en simulador. Sin firma, sin secretos.
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build y tests (simulador)
+    runs-on: macos-15
+    timeout-minutes: 40
+    concurrency:
+      group: ios-build-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Comprobar project.yml
+        run: |
+          if [ ! -f "$XCODEGEN_SPEC" ]; then
+            echo "::error::Falta $XCODEGEN_SPEC. XcodeGen no puede generar el proyecto; revisa el commit."
+            exit 1
+          fi
+
+      - name: Registrar versión de Xcode
+        run: echo "XCODE_VERSION=$(xcodebuild -version | head -n1 | tr ' ' '-')" >> "$GITHUB_ENV"
+
+      - name: Cache Homebrew
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/Homebrew
+          key: ${{ runner.os }}-homebrew-xcodegen-${{ hashFiles('.github/workflows/ios.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-homebrew-xcodegen-
+            ${{ runner.os }}-homebrew-
+
+      - name: Instalar XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Generar proyecto
+        run: xcodegen generate --spec "$XCODEGEN_SPEC"
+
+      # La clave incluye la versión de Xcode: DerivedData de otra versión puede
+      # producir errores raros de módulos. restore-keys permite reutilizar lo sano.
+      - name: Cache DerivedData
+        uses: actions/cache@v4
+        with:
+          path: DerivedData
+          key: ${{ runner.os }}-${{ env.XCODE_VERSION }}-deriveddata-${{ hashFiles('project.yml') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ env.XCODE_VERSION }}-deriveddata-${{ hashFiles('project.yml') }}-
+            ${{ runner.os }}-${{ env.XCODE_VERSION }}-deriveddata-
+            ${{ runner.os }}-deriveddata-
+
+      # Paso separado a propósito: si falla la compilación se ve aquí, y si
+      # fallan los tests se ve en el paso siguiente. Nunca pongas
+      # continue-on-error en ESTE paso.
+      - name: Compilar (Debug, simulador, sin firma)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project "$XCODE_PROJECT" \
+            -scheme "$SCHEME" \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Destinos de simulador disponibles (diagnóstico)
+        run: xcrun simctl list devices available | sed -n '1,60p'
+
+      - name: Tests (iPhone 16, sin firma)
+        # Desbloqueo temporal, NO dejar en main:
+        # continue-on-error: true
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project "$XCODE_PROJECT" \
+            -scheme "$SCHEME" \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            -derivedDataPath DerivedData \
+            -resultBundlePath "$RUNNER_TEMP/PolliStreamTests.xcresult" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Subir resultado de tests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: ${{ runner.temp }}/PolliStreamTests.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # 2) TestFlight. SOLO manual y SOLO si los secretos existen.
+  #    Sin certificado de distribución + API key NO hay firma posible:
+  #    este job no pretende funcionar "sin firma".
+  # ---------------------------------------------------------------------------
+  testflight:
+    name: TestFlight (manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_testflight == true && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 40
+    concurrency:
+      group: ios-testflight
+      cancel-in-progress: false
+    env:
+      APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      DISTRIBUTION_CERT_P12_BASE64: ${{ secrets.DISTRIBUTION_CERT_P12_BASE64 }}
+      DISTRIBUTION_CERT_PASSWORD: ${{ secrets.DISTRIBUTION_CERT_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Comprobar secretos
+        run: |
+          missing=""
+          for name in APP_STORE_CONNECT_API_KEY_ID APP_STORE_CONNECT_ISSUER_ID \
+                      APP_STORE_CONNECT_PRIVATE_KEY APPLE_TEAM_ID \
+                      DISTRIBUTION_CERT_P12_BASE64 DISTRIBUTION_CERT_PASSWORD; do
+            value="${!name}"
+            if [ -z "$value" ]; then
+              missing="$missing $name"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Faltan secretos:$missing. Ver docs/07-CI-SIN-MAC.md. No se sube nada."
+            exit 1
+          fi
+
+      - name: Instalar XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Generar proyecto
+        run: xcodegen generate --spec "$XCODEGEN_SPEC"
+
+      - name: Instalar certificado de distribución
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+          KEYCHAIN_PASS="$(uuidgen)"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN"
+          echo "$DISTRIBUTION_CERT_P12_BASE64" | base64 -D > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" \
+            -P "$DISTRIBUTION_CERT_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASS" "$KEYCHAIN" > /dev/null
+          rm -f "$RUNNER_TEMP/cert.p12"
+
+      - name: Preparar clave API de App Store Connect
+        run: |
+          set -euo pipefail
+          KEY_DIR="$RUNNER_TEMP/private_keys"
+          mkdir -p "$KEY_DIR"
+          printf '%s' "$APP_STORE_CONNECT_PRIVATE_KEY" | tr -d '\r' > "$KEY_DIR/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+          chmod 600 "$KEY_DIR/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+          echo "ASC_KEY_PATH=$KEY_DIR/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8" >> "$GITHUB_ENV"
+          echo "API_PRIVATE_KEYS_DIR=$KEY_DIR" >> "$GITHUB_ENV"
+
+      # -allowProvisioningUpdates + API key = firma "cloud" con el equipo real.
+      # CURRENT_PROJECT_VERSION usa el número de ejecución: cada subida a
+      # TestFlight necesita un build number distinto.
+      - name: Archivar (Release, dispositivo genérico)
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project "$XCODE_PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/PolliStream.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$APP_STORE_CONNECT_API_KEY_ID" \
+            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}"
+
+      - name: ExportOptions.plist
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+            <key>destination</key><string>export</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Exportar IPA
+        run: |
+          set -o pipefail
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/PolliStream.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$APP_STORE_CONNECT_API_KEY_ID" \
+            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+
+      # altool es la vía soportada por Apple para subir un .ipa con API key.
+      # notarytool es solo para notarizar apps de macOS: NO sirve para iOS.
+      # Alternativa equivalente: Transporter (app de macOS) o
+      # "bundle exec fastlane beta" (ver fastlane/Fastfile).
+      - name: Subir a TestFlight
+        run: |
+          set -o pipefail
+          xcrun altool --upload-app \
+            --type ios \
+            --file "$RUNNER_TEMP/export/PolliStream.ipa" \
+            --apiKey "$APP_STORE_CONNECT_API_KEY_ID" \
+            --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
+
+      - name: Guardar IPA, dSYMs y archivo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testflight-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/export/*.ipa
+            ${{ runner.temp }}/PolliStream.xcarchive/dSYMs
+          if-no-files-found: ignore
+          retention-days: 14

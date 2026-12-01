@@ -1,0 +1,96 @@
+default_platform(:ios)
+
+# Lanes equivalentes al workflow de GitHub Actions.
+# Requisito: `bundle install` y XcodeGen instalado (`brew install xcodegen`).
+# El .xcodeproj no se versiona: se genera desde project.yml.
+
+PROJECT   = "PolliStream.xcodeproj".freeze
+SCHEME    = "PolliStream".freeze
+BUNDLE_ID = ENV.fetch("APP_IDENTIFIER", "com.pollistv.ios").freeze
+
+platform :ios do
+  desc "Compila y ejecuta tests en simulador, sin firma ni secretos"
+  lane :build do
+    sh("xcodegen generate --spec project.yml") unless File.exist?(PROJECT)
+
+    scan(
+      project: PROJECT,
+      scheme: SCHEME,
+      device: ENV.fetch("SIMULATOR_DEVICE", "iPhone 16"),
+      configuration: "Debug",
+      clean: true,
+      code_coverage: false,
+      xcargs: "CODE_SIGNING_ALLOWED=NO"
+    )
+  end
+
+  desc "Archiva y sube a TestFlight. Exige certificado de distribución y API key"
+  lane :beta do
+    required = %w[
+      APP_STORE_CONNECT_API_KEY_ID
+      APP_STORE_CONNECT_ISSUER_ID
+      APP_STORE_CONNECT_PRIVATE_KEY
+      APPLE_TEAM_ID
+    ]
+    required.each do |name|
+      UI.user_error!("Falta la variable de entorno #{name}. Ver docs/07-CI-SIN-MAC.md") if ENV[name].to_s.empty?
+    end
+
+    key_path = nil
+    begin
+      key_id = ENV.fetch("APP_STORE_CONNECT_API_KEY_ID")
+
+      # xcodebuild necesita el .p8 en disco, no en una variable.
+      key_path = File.join(Dir.tmpdir, "AuthKey_#{key_id}.p8")
+      File.write(key_path, ENV.fetch("APP_STORE_CONNECT_PRIVATE_KEY"))
+      File.chmod(0o600, key_path)
+
+      api_key = app_store_connect_api_key(
+        key_id: key_id,
+        issuer_id: ENV.fetch("APP_STORE_CONNECT_ISSUER_ID"),
+        key_filepath: key_path,
+        duration: 1200,
+        in_house: false
+      )
+
+      sh("xcodegen generate --spec project.yml") unless File.exist?(PROJECT)
+
+      # Build number único por subida. Si TestFlight no responde, usa CI_BUILD_NUMBER.
+      begin
+        latest = latest_testflight_build_number(api_key: api_key, app_identifier: BUNDLE_ID)
+        increment_build_number(build_number: latest + 1, xcodeproj: PROJECT)
+      rescue StandardError => e
+        UI.important("No se pudo leer el último build (#{e.message})")
+        increment_build_number(build_number: ENV["CI_BUILD_NUMBER"].to_i, xcodeproj: PROJECT) if ENV["CI_BUILD_NUMBER"]
+      end
+
+      build_app(
+        project: PROJECT,
+        scheme: SCHEME,
+        configuration: "Release",
+        export_method: "app-store-connect",
+        export_team_id: ENV.fetch("APPLE_TEAM_ID"),
+        output_directory: "build",
+        output_name: "PolliStream.ipa",
+        clean: true,
+        # Firma automática con la API key: requiere el certificado ya instalado
+        # en el llavero de la máquina que ejecuta el lane.
+        xcargs: [
+          "-allowProvisioningUpdates",
+          "-authenticationKeyPath '#{key_path}'",
+          "-authenticationKeyID #{key_id}",
+          "-authenticationKeyIssuerID #{ENV.fetch('APP_STORE_CONNECT_ISSUER_ID')}"
+        ].join(" ")
+      )
+
+      upload_to_testflight(
+        api_key: api_key,
+        app_identifier: BUNDLE_ID,
+        ipa: "build/PolliStream.ipa",
+        skip_waiting_for_build_processing: true
+      )
+    ensure
+      File.delete(key_path) if key_path && File.exist?(key_path)
+    end
+  end
+end

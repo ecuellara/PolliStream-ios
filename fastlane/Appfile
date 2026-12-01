@@ -1,0 +1,18 @@
+# Identidad de la app para fastlane.
+# Ningún valor sensible se escribe aquí: todo llega por variables de entorno.
+
+app_identifier ENV.fetch("APP_IDENTIFIER", "com.pollistv.ios")
+
+# Apple ID del titular de la cuenta. Solo se usa en flujos interactivos.
+apple_id ENV["APPLE_ID"] if ENV["APPLE_ID"]
+
+# Team ID del Apple Developer Program. Placeholder: pásalo por entorno o secreto.
+# Ejemplo: APPLE_TEAM_ID=XXXXXXXXXX bundle exec fastlane beta
+team_id ENV["APPLE_TEAM_ID"] if ENV["APPLE_TEAM_ID"]
+
+# Team ID de App Store Connect (normalmente igual que team_id).
+itc_team_id ENV["ITC_TEAM_ID"] if ENV["ITC_TEAM_ID"]
+
+for_platform :ios do
+  # Sin configuración extra: el proyecto se genera con XcodeGen.
+end

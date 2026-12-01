@@ -1,0 +1,25 @@
+# macOS
+.DS_Store
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# Distribución
+*.ipa
+*.dSYM
+*.dSYM.zip
+
+# Secretos (nunca versionar credenciales de panel ni claves)
+Secrets.xcconfig
+*.local.xcconfig
