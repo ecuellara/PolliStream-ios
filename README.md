@@ -4,12 +4,12 @@ Cliente IPTV para servidores Xtream Codes. Port del proyecto Android de
 `E:\Pollistv-android` a Swift + SwiftUI, con la interfaz oscura tipo
 "StreamVerse" de la referencia.
 
-> **Estado real:** implementación completa escrita en este equipo Windows.
-> **No se ha compilado todavía**: aquí no existen Xcode ni el SDK de iOS. La
-> primera verificación de compilación la hace el workflow de GitHub Actions
-> (`.github/workflows/ios.yml`) en un runner macOS, o tú en un Mac alquilado.
-> Nada de lo que sigue debe considerarse "verificado" hasta ver ese build en
-> verde.
+> **Estado real:** el proyecto **compila y pasa los tests** en GitHub Actions
+> (runner `macos-15`): `** BUILD SUCCEEDED **` y 10/10 tests, tanto sin pods como
+> con `MobileVLCKit` enlazado. No hay Mac en este equipo; toda la verificación de
+> compilación la hace el workflow `.github/workflows/ios.yml`. Lo que **no** está
+> verificado es la ejecución en un dispositivo real ni el layout final: eso se
+> cierra con la primera instalación.
 
 ## Qué está implementado
 
@@ -20,7 +20,7 @@ Cliente IPTV para servidores Xtream Codes. Port del proyecto Android de
 | Películas | Categorías + grid + búsqueda local + detalle con sinopsis y reproducción |
 | Series | Categorías + grid + detalle con temporadas y episodios; siguiente episodio automático |
 | En vivo | Categorías + grid de canales + detalle con EPG (cuando el panel lo publica) |
-| Reproductor | AVPlayer (HLS/MP4) con PiP y AirPlay; VLCKit opcional para `.ts`/MKV/AVI |
+| Reproductor | AVPlayer primero (HLS/MP4/TS) con PiP y AirPlay; VLCKit como respaldo automático y para MKV/AVI/WebM/FLV |
 | Perfil | Cuentas, tema (6 paletas), formato en vivo, calidad, filtro de adultos, autoplay, borrado de datos |
 | Persistencia | Historial + favoritos en JSON atómico en Application Support |
 | iPad | Barra superior con navegación en píldoras (como la referencia); iPhone con tab bar nativa |
@@ -33,36 +33,37 @@ Cliente IPTV para servidores Xtream Codes. Port del proyecto Android de
 3. El job `build` ejecuta `xcodegen generate` y compila con
    `CODE_SIGNING_ALLOWED=NO` en un runner `macos-15`. **No necesita cuenta de
    Apple**: sirve para descubrir errores de compilación.
-4. Cuando esté verde y quieras instalar en tu iPhone/iPad, configura los
-   secretos y lanza el job `testflight` (ver `docs/07-CI-SIN-MAC.md`).
+4. Para instalar en tu iPhone/iPad sin pagar nada, usa el modelo Velora:
+   descarga el `.ipa` sin firmar y fírmalo en tu PC con tu Apple ID
+   (`docs/08-PROBAR-EN-IPHONE.md`).
 
 Detalle completo del flujo y de los secretos en `docs/07-CI-SIN-MAC.md`.
 
 ### Instalar en tu iPhone hoy, sin Mac ni cuenta de pago
 
-El job **`IPA sin firmar (Sideloadly)`** (manual, `package_ipa = true`) genera un
-`.ipa` arm64 listo para firmar en Windows con Sideloadly y un Apple ID gratuito
-(válido 7 días). Pasos exactos, límites y errores típicos en
-`docs/08-PROBAR-EN-IPHONE.md`.
+El mismo modelo que usa Velora: **el `.ipa` se distribuye sin firmar y cada
+persona lo firma con su Apple ID**. Apple ID gratuito = 7 días por firma;
+cuenta de 99 €/año = 12 meses.
+
+| Job (manual, `package_ipa = true`) | Artefacto | Peso | Qué reproduce |
+|---|---|---|---|
+| `IPA sin firmar (Sideloadly)` | `PolliStream-unsigned-ipa-<n>` | ~0,4 MB | HLS/MP4 con AVPlayer; `.ts` si AVPlayer lo demuxa |
+| `IPA sin firmar con VLCKit` | `PolliStream-vlc-ipa-<n>` | ~16,4 MB | Todo lo anterior + MKV/AVI/WebM/FLV y respaldo VLC |
+
+Pasos, límites y errores típicos en `docs/08-PROBAR-EN-IPHONE.md`.
 
 ## Cómo compilar en un Mac
 
 ```bash
 brew install xcodegen
 xcodegen generate
-open PolliStream.xcodeproj
-```
-
-Para activar MPEG-TS (`.ts`), MKV y AVI:
-
-```bash
-# descomenta pod 'MobileVLCKit' en el Podfile
-pod install
+pod install          # MobileVLCKit 3.7.5
 open PolliStream.xcworkspace
 ```
 
-El código usa `#if canImport(MobileVLCKit)`, así que compila con o sin el pod;
-sin él, los canales `.ts` muestran un aviso y el botón "Abrir en VLC".
+El `Podfile` ya trae `MobileVLCKit` activo. El código usa
+`#if canImport(MobileVLCKit)`, así que también compila sin el pod (job `build` y
+tests del CI, que no instala pods): en ese caso solo hay AVPlayer.
 
 ## Estructura
 
@@ -88,7 +89,7 @@ Verificado contra la cuenta demo:
 - Los IDs llegan como número o texto según el endpoint; los decodificadores son
   tolerantes (`category_id: "905"` con `stream_id: 767519`).
 - HLS responde `application/vnd.apple.mpegurl` (AVPlayer) y TS responde
-  `video/mp2t` (necesita VLCKit).
+  `video/mp2t` (AVPlayer lo intenta; VLCKit como respaldo).
 - Las categorías incluyen separadores con emojis y contenido para adultos: se
   ocultan por defecto.
 
@@ -97,11 +98,11 @@ Verificado contra la cuenta demo:
 - **Búsqueda**: solo sobre las categorías ya abiertas en la sesión; el panel no
   ofrece búsqueda global sin descargar el catálogo completo.
 - **EPG**: muchos canales devuelven `epg_listings` vacío; la UI lo indica.
-- **`.ts` sin VLCKit**: no reproducible con AVPlayer. El pod es una decisión de
-  producto pendiente.
+- **PiP/AirPlay**: funcionan con AVPlayer. Si el contenido cae al motor VLC
+  (MKV/AVI o `.ts` que AVPlayer no demuxa), no hay PiP ni AirPlay.
 - **Chromecast / Roku / DLNA**: no portados en esta entrega.
-- **App Store**: no se ha preparado ficha ni revisión; el objetivo acordado es
-  TestFlight interno.
+- **Distribución**: `.ipa` sin firmar, modelo Velora. Apple ID gratuito = 7 días
+  por firma; 99 €/año = 12 meses. Nunca se publica en la App Store.
 
 ## Credenciales
 

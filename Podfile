@@ -13,5 +13,8 @@ target 'PolliStream' do
   #   xcodegen generate
   #   pod install
   #   open PolliStream.xcworkspace
-  pod 'MobileVLCKit', '~> 3.7.5'
+  # Versión exacta a propósito: el CI no versiona Podfile.lock (no hay Mac
+  # aquí para generarlo), así que fijar la versión mantiene las builds
+  # reproducibles.
+  pod 'MobileVLCKit', '3.7.5'
 end

@@ -1,112 +1,106 @@
 # 08 · Instalar PolliStream en un iPhone/iPad real (sin Mac)
 
-El repositorio ya produce un **`.ipa` sin firmar** desde GitHub Actions:
+Este proyecto usa **el mismo modelo que Velora**: se distribuye un `.ipa` **sin
+firmar** y cada persona lo firma con **su** Apple ID. No hay App Store, no hay
+revisión, no hay cuenta de desarrollador obligatoria.
 
-- Workflow: `iOS` → job **`IPA sin firmar (Sideloadly)`**.
-- Se lanza a mano: **Actions › iOS › Run workflow** con
-  `package_ipa = true`.
-- Artefacto descargable: **`PolliStream-unsigned-ipa-<n>`** (30 días).
+Consecuencia directa, y conviene que no te sorprenda:
 
-Ese `.ipa` **no se puede instalar tal cual**: iOS exige firma. Hay dos caminos
-reales desde Windows.
-
-| | Sideloadly + Apple ID gratis | TestFlight (Apple Developer) |
+| Apple ID | Duración de cada firma | Coste |
 |---|---|---|
-| Coste | 0 € | 99 €/año |
-| Duración de la app instalada | **7 días** (re-firmar cada semana) | 90 días por build |
-| Cable USB | Sí, cada vez | No |
-| Límite | 3 apps, 10 App IDs/semana | 100 testers internos |
-| Requiere | Windows + Apple ID | Solo los 6 secretos del repo |
-| Recomendado para | Probar hoy, sin gastar | Uso continuado y familia |
+| Gratuito (*personal team*) | **7 días** | 0 € |
+| Apple Developer Program | **12 meses** (perfiles Development/Ad Hoc) | 99 €/año |
+| Enterprise | 12 meses, dispositivos ilimitados | 299 €/año |
 
----
+Los 7 días no son una limitación del archivo: son el tope que Apple impone al
+perfil que emite un Apple ID gratuito. Al séptimo día la app deja de abrir, la
+vuelves a firmar y listo. No pierdes datos ni configuración.
 
-## Opción A · Sideloadly con Apple ID gratuito
+## 1. Qué `.ipa` descargar
 
-### 1. Requisitos en el PC
+El workflow **iOS** tiene dos jobs manuales (`Actions › iOS › Run workflow` con
+`package_ipa = true`). Producen artefactos distintos:
+
+| Artefacto | Peso real | Motor | Cuándo usarlo |
+|---|---|---|---|
+| `PolliStream-vlc-ipa-<n>` | **16,49 MB** | AVPlayer + VLCKit 3.7.5 | **Recomendado.** Reproduce todo, incluido MKV/AVI/WebM/FLV |
+| `PolliStream-unsigned-ipa-<n>` | **0,43 MB** | Solo AVPlayer | Prueba rápida o si el grande falla al instalar |
+
+El grande incluye `Frameworks/MobileVLCKit.framework` (38,6 MB sin comprimir).
+El binario de la app es idéntico en ambos: AVPlayer se intenta **primero** y VLC
+entra solo si falla o si el contenedor es de los que AVPlayer no abre.
+
+Descarga desde la página del run (Artifacts) o por consola:
+
+```powershell
+gh run download <run-id> -n PolliStream-vlc-ipa-<n> -D .
+```
+
+## 2. Requisitos en el PC
 
 1. **Apple Devices** (Microsoft Store) o iTunes: instala los drivers del
    dispositivo. Sin esto, Sideloadly no ve el iPhone.
-2. **Sideloadly** (sideloadly.io) — versión Windows.
-3. Un **Apple ID** normal. No hace falta cuenta de desarrollador; Apple te
-   emite un certificado de desarrollo gratuito válido 7 días.
+2. **Sideloadly** (sideloadly.io), versión Windows.
+3. Un **Apple ID** normal. No hace falta cuenta de pago.
 
-### 2. Preparar el iPhone
+## 3. Preparar el iPhone
 
 1. Conecta por USB y pulsa **Confiar** en el aviso del teléfono.
 2. **Ajustes › Privacidad y seguridad › Modo de desarrollador › Activar** y
-   reinicia. Sin esto, iOS 16+ rechaza apps firmadas con perfil gratuito.
+   reinicia. Sin esto, iOS 16+ rechaza las apps firmadas con perfil gratuito.
 3. Comprueba que el dispositivo aparece en Sideloadly.
 
-### 3. Descargar el `.ipa`
-
-En GitHub: **Actions › iOS › última ejecución con `package_ipa` › Artifacts ›
-`PolliStream-unsigned-ipa-<n>`**. Se descarga un `.zip`; dentro está
-`PolliStream-unsigned.ipa`.
-
-O por consola, con `gh` autenticado:
-
-```powershell
-gh run download <run-id> -n PolliStream-unsigned-ipa-<n> -D .
-```
-
-### 4. Firmar e instalar
+## 4. Firmar e instalar
 
 1. Abre Sideloadly, arrastra el `.ipa` y escribe tu Apple ID.
-2. Si aparece **"The App ID cannot be registered"** (el identificador
-   `com.pollistv.ios` ya existe en otra cuenta), activa la opción de cambiar el
-   bundle ID en Sideloadly y usa algo único, p. ej. `com.tunombre.pollistv`.
-3. Pulsa **Start** e introduce la contraseña de tu Apple ID (o el código de
-   app-specific password si lo pide).
+2. Pulsa **Start** e introduce la contraseña (o un app-specific password si lo
+   pide).
+3. Espera: con VLCKit dentro, la firma tarda más porque Sideloadly también
+   firma el framework incrustado.
 4. En el iPhone: **Ajustes › General › VPN y gestión de dispositivos ›
    Desarrollador › Confiar**.
 
-### 5. Mantenerla viva
+### Errores típicos
 
-A los 7 días la app deja de abrir. Vuelve a lanzar el job `ipa` (o reutiliza el
-mismo `.ipa` del artefacto) y repite el paso 4. Sideloadly reutiliza el
-certificado mientras no expire.
+| Mensaje | Causa | Solución |
+|---|---|---|
+| *The App ID cannot be registered* | `com.pollistv.ios` ya existe en otra cuenta | Cambia el bundle ID en Sideloadly, p. ej. `com.tunombre.pollistv` |
+| *Unable to install … invalid signature* | El framework incrustado no se firmó | Actualiza Sideloadly; si persiste, usa el `.ipa` pequeño |
+| *Unable to install … device not eligible* | Falta el Modo de desarrollador | Paso 2 de la sección 3 |
+| *Untrusted Developer* | Perfil sin confiar | Paso 4.4 |
+| La app abre y se cierra sola | Perfil caducado | Vuelve a firmar (sección 5) |
 
-> **Aviso:** con perfil gratuito el sistema puede revocar el certificado si se
-> reinstala muchas veces. Para uso diario, la opción B es mucho más cómoda.
+## 5. Renovar cada 7 días
 
----
+Antes de que caduque, abre Sideloadly y vuelve a instalar el **mismo** `.ipa`
+con el mismo Apple ID. No hay que recompilar ni volver a descargar nada; el
+artefacto dura 30 días en GitHub.
 
-## Opción B · TestFlight (recomendada si vas a usarla de verdad)
+Los datos de la app (cuentas en Keychain, historial, ajustes) se conservan
+mientras no desinstales.
 
-Necesitas **Apple Developer Program** (99 €/año). Con eso:
+## 6. Qué está verificado en este `.ipa`
 
-1. Crea el App ID `com.pollistv.ios` en developer.apple.com.
-2. Crea una **App Store Connect API Key** y un certificado de distribución.
-3. Guarda los 6 secretos en **Settings › Secrets and variables › Actions**
-   (lista exacta y cómo generarlos en `docs/07-CI-SIN-MAC.md`).
-4. **Actions › iOS › Run workflow** con `deploy_testflight = true`.
-
-El build aparece en TestFlight en ~10–20 minutos y se instala sin cable. Caduca
-a los 90 días; basta con volver a lanzar el job.
-
----
-
-## Qué incluye y qué no incluye este `.ipa`
-
-Verificado sobre el artefacto real (run `46548666165`):
+Sobre el artefacto real del run `46555590265`:
 
 | Comprobación | Resultado |
 |---|---|
-| Binario | Mach-O `0xFEEDFACF`, `cputype = 16777228` (arm64) |
+| Binario principal | Mach-O `0xFEEDFACF`, `cputype = 16777228` (arm64) |
 | `CFBundleIdentifier` | `com.pollistv.ios` |
 | `MinimumOSVersion` | `17.0` |
 | `UIDeviceFamily` | `[1, 2]` (iPhone + iPad) |
-| ATS | `NSAllowsArbitraryLoads = true` (necesario para paneles IPTV por `http`) |
+| ATS | `NSAllowsArbitraryLoads = true` (paneles IPTV por `http`) |
 | Fondo | `UIBackgroundModes = ["audio"]` |
-| Icono | `Assets.car` + `AppIcon60x60@2x` / `AppIcon76x76@2x~ipad` |
+| VLCKit | `MobileVLCKit.framework` incrustado, pod 3.7.5, `canImport` activo |
+| Firma | **Ninguna**, a propósito |
 
-**No incluye VLCKit.** El `Podfile` lo trae comentado: el `.ipa` pesa 0,43 MB.
-Consecuencia: los canales que solo existen en `.ts` **no se reproducen dentro
-de la app**; el reproductor ofrece "Abrir en VLC". Para reproducirlos dentro
-hay que descomentar `pod 'MobileVLCKit'` y añadir `pod install` al CI, lo que
-sube el `.ipa` a ~50–60 MB y desactiva PiP/AirPlay en esos canales.
+## 7. Lo que no cubre
 
-> Nota importante: la cuenta demo `demo02` caduca el **1 de diciembre de
-> 2026**. Consigue una cuenta duradera antes de instalar, o la app abrirá pero
-> el catálogo no cargará.
+- **No hay distribución oficial**: cualquiera que instale esto lo firma con su
+  cuenta. Apple puede revocar un certificado gratuito si se abusa.
+- **No hay actualizaciones automáticas**: para una versión nueva hay que
+  descargar otro `.ipa` y volver a firmar.
+- **PiP y AirPlay no están disponibles** en los contenidos que caen a VLC; sí en
+  los que reproduce AVPlayer.
+- **La cuenta demo del panel caduca** el 1 de diciembre de 2026. Usa una cuenta
+  duradera antes de probar el catálogo.
