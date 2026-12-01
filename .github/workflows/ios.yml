@@ -392,18 +392,46 @@ jobs:
             find "$RUNNER_TEMP/PolliStream.xcarchive" -maxdepth 4 -name "*.app"
             exit 1
           fi
+
+          echo "--- contenido del bundle ---"
+          ls -la "$APP"
+          echo "--- pods instalados ---"
+          grep -A2 "PODS:" Podfile.lock || true
+
+          # VLCKit puede llegar enlazado estáticamente o como framework
+          # incrustado; hay que aceptar las dos formas.
+          LINKS="$(otool -L "$APP/PolliStream")"
+          EMBEDDED="no"
+          [ -d "$APP/Frameworks" ] && EMBEDDED="sí: $(ls "$APP/Frameworks" | tr '\n' ' ')"
+
+          case "$LINKS" in
+            *VLCKit*|*MobileVLCKit*)
+              echo "OK: VLCKit enlazado en el binario principal" ;;
+            *)
+              if [ -d "$APP/Frameworks" ] && ls "$APP/Frameworks" | grep -qi vlckit; then
+                echo "OK: VLCKit incrustado como framework ($EMBEDDED)"
+              else
+                echo "::error::VLCKit no aparece ni enlazado ni incrustado: el pod no se usó."
+                echo "$LINKS"
+                exit 1
+              fi ;;
+          esac
+
+          # ¿De verdad el Swift compiló la rama `#if canImport(MobileVLCKit)`?
+          nm "$APP/PolliStream" > "$RUNNER_TEMP/nm.txt" 2>/dev/null || true
+          if grep -q "VLCMediaPlayer" "$RUNNER_TEMP/nm.txt"; then
+            echo "OK: el binario referencia VLCMediaPlayer (canImport activo)"
+          else
+            echo "::error::El binario no referencia VLCMediaPlayer: canImport(MobileVLCKit) fue falso."
+            exit 1
+          fi
+
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
           cd "$RUNNER_TEMP/ipa"
           zip -qry "PolliStream-vlc-unsigned.ipa" Payload
           ls -lh "PolliStream-vlc-unsigned.ipa"
-          du -h "Payload/PolliStream.app/PolliStream"
-          if strings "Payload/PolliStream.app/PolliStream" | grep -q "VLC media player"; then
-            echo "OK: VLC enlazado en el binario"
-          else
-            echo "::error::VLCKit no aparece en el binario: el pod no se enlazó."
-            exit 1
-          fi
+          du -sh "Payload/PolliStream.app"
 
       - name: Subir IPA con VLC
         uses: actions/upload-artifact@v4
