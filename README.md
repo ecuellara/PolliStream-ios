@@ -38,6 +38,13 @@ Cliente IPTV para servidores Xtream Codes. Port del proyecto Android de
 
 Detalle completo del flujo y de los secretos en `docs/07-CI-SIN-MAC.md`.
 
+### Instalar en tu iPhone hoy, sin Mac ni cuenta de pago
+
+El job **`IPA sin firmar (Sideloadly)`** (manual, `package_ipa = true`) genera un
+`.ipa` arm64 listo para firmar en Windows con Sideloadly y un Apple ID gratuito
+(válido 7 días). Pasos exactos, límites y errores típicos en
+`docs/08-PROBAR-EN-IPHONE.md`.
+
 ## Cómo compilar en un Mac
 
 ```bash
