@@ -113,11 +113,26 @@ final class StreamingTests: XCTestCase {
         )
     }
 
-    func testPlaybackRouterChoosesEngine() {
+    func testPlaybackRouterPrefersAVPlayerAndFallsBackToVLC() {
+        // AVPlayer primero, incluido MPEG-TS.
         XCTAssertEqual(PlaybackRouter.engine(for: URL(string: "http://a/live.m3u8")!), .avPlayer)
         XCTAssertEqual(PlaybackRouter.engine(for: URL(string: "http://a/movie.mp4")!), .avPlayer)
-        XCTAssertEqual(PlaybackRouter.engine(for: URL(string: "http://a/live.ts")!), .vlc)
-        XCTAssertEqual(PlaybackRouter.engine(for: URL(string: "http://a/movie.mkv")!), .vlc)
+        XCTAssertEqual(PlaybackRouter.engine(for: URL(string: "http://a/live.ts")!), .avPlayer)
+        XCTAssertEqual(PlaybackRouter.fileExtension(of: URL(string: "http://a/live.ts?q=720")!), "ts")
+
+        let mkv = URL(string: "http://a/movie.mkv")!
+
+        if PlaybackRouter.isVLCKitAvailable {
+            // Con el pod instalado, MKV va directo a VLC y .ts puede caer a VLC.
+            XCTAssertEqual(PlaybackRouter.engine(for: mkv), .vlc)
+            XCTAssertNil(PlaybackRouter.fallbackEngine(for: mkv))
+            XCTAssertEqual(PlaybackRouter.fallbackEngine(for: URL(string: "http://a/live.ts")!), .vlc)
+        } else {
+            // Sin pod, todo se intenta con AVPlayer y no hay respaldo.
+            XCTAssertEqual(PlaybackRouter.engine(for: mkv), .avPlayer)
+            XCTAssertNil(PlaybackRouter.fallbackEngine(for: mkv))
+            XCTAssertNil(PlaybackRouter.fallbackEngine(for: URL(string: "http://a/live.ts")!))
+        }
     }
 
     func testExtensionSanitization() {

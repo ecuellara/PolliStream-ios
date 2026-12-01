@@ -43,7 +43,7 @@ enum LiveStreamFormat: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .auto: return "AutomÃ¡tico (HLS)"
         case .hls: return "HLS (.m3u8)"
-        case .ts: return "TS (.ts, requiere VLC)"
+        case .ts: return "TS (.ts)"
         }
     }
 }

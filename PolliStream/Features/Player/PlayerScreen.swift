@@ -13,14 +13,18 @@ struct PlayerScreen: View {
 
     @State private var currentItem: PlaybackItem
     @State private var reloadToken = UUID()
-    @State private var forceVLC: Bool
+    @State private var engine: PlaybackRouter.Engine
     @State private var failureMessage: String?
     @State private var nextItem: PlaybackItem?
     @State private var showNext = false
+    /// Última posición conocida, para reanudar al cambiar de motor.
+    @State private var lastPosition: Double = 0
+    /// Evita un bucle AVPlayer → VLC → AVPlayer en el mismo contenido.
+    @State private var didAutoFallback = false
 
     init(item: PlaybackItem) {
         _currentItem = State(initialValue: item)
-        _forceVLC = State(initialValue: PlaybackRouter.engine(for: item.url) == .vlc)
+        _engine = State(initialValue: PlaybackRouter.engine(for: item.url))
     }
 
     var body: some View {
@@ -46,7 +50,7 @@ struct PlayerScreen: View {
 
     @ViewBuilder
     private var playerContent: some View {
-        if forceVLC {
+        if engine == .vlc {
             vlcContent
         } else {
             AVPlayerContainer(
@@ -54,12 +58,11 @@ struct PlayerScreen: View {
                 startPosition: currentItem.startPosition,
                 isLive: currentItem.isLive,
                 onProgress: { position, duration in
+                    lastPosition = position
                     library.updateProgress(item: currentItem, position: position, duration: duration)
                 },
                 onEnded: handleEnded,
-                onFailure: { message in
-                    failureMessage = message
-                }
+                onFailure: handleAVFailure
             )
             .id(reloadToken)
             .ignoresSafeArea()
@@ -69,11 +72,23 @@ struct PlayerScreen: View {
     @ViewBuilder
     private var vlcContent: some View {
         #if canImport(MobileVLCKit)
-        VLCPlayerView(url: currentItem.url)
-            .ignoresSafeArea()
+        VLCPlayerView(
+            url: currentItem.url,
+            startPosition: currentItem.startPosition,
+            onProgress: { position in
+                lastPosition = position
+                library.updateProgress(
+                    item: currentItem,
+                    position: position,
+                    duration: 0
+                )
+            }
+        )
+        .id(reloadToken)
+        .ignoresSafeArea()
         #else
         unsupportedContent(
-            "Este contenido usa MPEG-TS (o MKV/AVI), formato que AVPlayer no reproduce.\n\nPara verlo, añade MobileVLCKit al Podfile y ejecuta `pod install` (docs/07). También puedes abrirlo en la app VLC."
+            "Esta compilación no incluye VLCKit, así que no puede abrir este contenedor.\n\nPuedes verlo en la app VLC del dispositivo."
         )
         #endif
     }
@@ -145,18 +160,29 @@ struct PlayerScreen: View {
                 Menu {
                     Button("Reintentar") {
                         failureMessage = nil
+                        didAutoFallback = false
                         reloadToken = UUID()
                     }
                     Button("Abrir en VLC") { openInVLC() }
 
+                    if PlaybackRouter.isVLCKitAvailable {
+                        if engine == .vlc {
+                            Button("Reproducir con AVPlayer") { switchEngine(to: .avPlayer) }
+                        } else {
+                            Button("Reproducir con VLC") { switchEngine(to: .vlc) }
+                        }
+                    }
+
                     if currentItem.isLive {
-                        Button("Forzar TS (VLC)") { switchLiveFormat(.ts) }
-                        Button("Forzar HLS") { switchLiveFormat(.hls) }
+                        Button("Probar MPEG-TS (.ts)") { switchLiveFormat(.ts) }
+                        Button("Probar HLS (.m3u8)") { switchLiveFormat(.hls) }
                     }
 
                     if !currentItem.isLive {
                         Button("Reiniciar desde el principio") {
                             currentItem.startPosition = 0
+                            lastPosition = 0
+                            didAutoFallback = false
                             reloadToken = UUID()
                         }
                     }
@@ -217,9 +243,19 @@ struct PlayerScreen: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white.opacity(0.7))
 
+            if PlaybackRouter.fallbackEngine(for: currentItem.url) == nil,
+               !PlaybackRouter.isVLCKitAvailable,
+               PlaybackRouter.vlcOnlyExtensions.contains(PlaybackRouter.fileExtension(of: currentItem.url)) {
+                Text("Este formato necesita VLCKit, que no va incluido en esta compilación.")
+                    .font(.caption)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(theme.danger.opacity(0.9))
+            }
+
             HStack(spacing: 10) {
                 Button("Reintentar") {
                     failureMessage = nil
+                    didAutoFallback = false
                     reloadToken = UUID()
                 }
                 .buttonStyle(.borderedProminent)
@@ -239,11 +275,38 @@ struct PlayerScreen: View {
 
     private func play(_ item: PlaybackItem) {
         currentItem = item
-        forceVLC = PlaybackRouter.engine(for: item.url) == .vlc
+        engine = PlaybackRouter.engine(for: item.url)
+        lastPosition = 0
+        didAutoFallback = false
         showNext = false
         failureMessage = nil
         reloadToken = UUID()
         Task { await prepareNextEpisode() }
+    }
+
+    /// AVPlayer no pudo: si hay VLCKit, cambia de motor conservando la posición.
+    private func handleAVFailure(_ message: String) {
+        if !didAutoFallback, let fallback = PlaybackRouter.fallbackEngine(for: currentItem.url) {
+            didAutoFallback = true
+            if lastPosition > 1, !currentItem.isLive {
+                currentItem.startPosition = lastPosition
+            }
+            engine = fallback
+            failureMessage = nil
+            reloadToken = UUID()
+            return
+        }
+        failureMessage = message
+    }
+
+    private func switchEngine(to newEngine: PlaybackRouter.Engine) {
+        if lastPosition > 1, !currentItem.isLive {
+            currentItem.startPosition = lastPosition
+        }
+        didAutoFallback = true
+        engine = newEngine
+        failureMessage = nil
+        reloadToken = UUID()
     }
 
     private func handleEnded() {
@@ -297,7 +360,9 @@ struct PlayerScreen: View {
             streamID: currentItem.streamID,
             isLive: true
         )
-        forceVLC = format == .ts
+        engine = PlaybackRouter.engine(for: url)
+        lastPosition = 0
+        didAutoFallback = false
         failureMessage = nil
         reloadToken = UUID()
     }

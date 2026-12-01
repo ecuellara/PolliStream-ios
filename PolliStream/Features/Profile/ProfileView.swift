@@ -199,7 +199,7 @@ struct ProfileView: View {
                 .foregroundStyle(theme.text)
                 .tint(theme.accent)
 
-            Text("El formato TS necesita MobileVLCKit. Si no está instalado, la app te ofrecerá abrir el canal en VLC.")
+            Text("El formato TS se intenta primero con AVPlayer; si falla, cambia solo a VLC. MKV y AVI necesitan VLCKit para verse dentro de la app.")
                 .font(.caption2)
                 .foregroundStyle(theme.textSecondary)
         }

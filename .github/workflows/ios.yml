@@ -337,3 +337,77 @@ jobs:
           name: PolliStream-unsigned-ipa-${{ github.run_number }}
           path: ${{ runner.temp }}/ipa/PolliStream-unsigned.ipa
           retention-days: 30
+
+  # ---------------------------------------------------------------------------
+  # 4) IPA SIN FIRMAR **con VLCKit**. Mismo sistema de instalación, pero con el
+  #    pod enlazado: reproduce .ts, MKV, AVI, WebM y FLV dentro de la app.
+  #    Pesa ~25 MB en vez de 0,4 MB. Es el que hay que usar para probar el
+  #    panel completo.
+  # ---------------------------------------------------------------------------
+  ipa-vlc:
+    name: IPA sin firmar con VLCKit
+    if: github.event_name == 'workflow_dispatch' && inputs.package_ipa == true
+    runs-on: macos-15
+    timeout-minutes: 60
+    concurrency:
+      group: ios-ipa-vlc
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar XcodeGen y CocoaPods
+        run: |
+          brew install xcodegen
+          pod --version || sudo gem install cocoapods
+
+      - name: Generar proyecto
+        run: xcodegen generate --spec "$XCODEGEN_SPEC"
+
+      - name: Instalar pods
+        run: |
+          set -o pipefail
+          pod install --verbose 2>&1 | tail -n 60
+
+      - name: Archivar sin firma (workspace)
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -workspace PolliStream.xcworkspace \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/PolliStream.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}"
+
+      - name: Empaquetar y comprobar VLC
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/PolliStream.xcarchive/Products/Applications/PolliStream.app"
+          if [ ! -d "$APP" ]; then
+            echo "::error::No se generó PolliStream.app."
+            find "$RUNNER_TEMP/PolliStream.xcarchive" -maxdepth 4 -name "*.app"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry "PolliStream-vlc-unsigned.ipa" Payload
+          ls -lh "PolliStream-vlc-unsigned.ipa"
+          du -h "Payload/PolliStream.app/PolliStream"
+          if strings "Payload/PolliStream.app/PolliStream" | grep -q "VLC media player"; then
+            echo "OK: VLC enlazado en el binario"
+          else
+            echo "::error::VLCKit no aparece en el binario: el pod no se enlazó."
+            exit 1
+          fi
+
+      - name: Subir IPA con VLC
+        uses: actions/upload-artifact@v4
+        with:
+          name: PolliStream-vlc-ipa-${{ github.run_number }}
+          path: ${{ runner.temp }}/ipa/PolliStream-vlc-unsigned.ipa
+          retention-days: 30

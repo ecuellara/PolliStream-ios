@@ -1,17 +1,17 @@
 platform :ios, '17.0'
 
 target 'PolliStream' do
-  use_frameworks!
+  # Enlace estático: un solo binario, sin frameworks incrustados que haya que
+  # re-firmar al instalar con Sideloadly y un Apple ID gratuito.
+  use_frameworks! :linkage => :static
 
-  # MPEG-TS (.ts), MKV, AVI, WebM y FLV necesitan VLCKit: AVPlayer no los
-  # reproduce. Descomenta y ejecuta:
+  # MPEG-TS (.ts), MKV, AVI, WebM y FLV dentro de la app. AVPlayer se intenta
+  # primero; VLCKit entra como respaldo o para los contenedores que AVPlayer
+  # no demuxa. Sin este pod la app compila igual (`#if canImport`) y ofrece
+  # "Abrir en VLC".
   #
   #   xcodegen generate
   #   pod install
   #   open PolliStream.xcworkspace
-  #
-  # La app detecta la librería con `#if canImport(MobileVLCKit)`, así que
-  # compila igual con el pod activado o desactivado.
-  #
-  # pod 'MobileVLCKit', '~> 3.6'
+  pod 'MobileVLCKit', '~> 3.7.5'
 end
