@@ -1,8 +1,7 @@
 # PolliStream iOS (iPhone + iPad)
 
-Cliente IPTV para servidores Xtream Codes. Port del proyecto Android de
-`E:\Pollistv-android` a Swift + SwiftUI, con la interfaz oscura tipo
-"StreamVerse" de la referencia.
+Cliente IPTV para servidores Xtream Codes, desarrollado en Swift y SwiftUI
+con una interfaz oscura tipo "StreamVerse".
 
 > **Estado real:** el proyecto **compila y pasa los tests** en GitHub Actions
 > (runner `macos-15`): `** BUILD SUCCEEDED **` y 10/10 tests, tanto sin pods como
@@ -33,24 +32,10 @@ Cliente IPTV para servidores Xtream Codes. Port del proyecto Android de
 3. El job `build` ejecuta `xcodegen generate` y compila con
    `CODE_SIGNING_ALLOWED=NO` en un runner `macos-15`. **No necesita cuenta de
    Apple**: sirve para descubrir errores de compilación.
-4. Para instalar en tu iPhone/iPad sin pagar nada, usa el modelo Velora:
-   descarga el `.ipa` sin firmar y fírmalo en tu PC con tu Apple ID
-   (`docs/08-PROBAR-EN-IPHONE.md`).
+4. Consulta `docs/08-PROBAR-EN-IPHONE.md` para probar la app en un dispositivo
+   iOS.
 
 Detalle completo del flujo y de los secretos en `docs/07-CI-SIN-MAC.md`.
-
-### Instalar en tu iPhone hoy, sin Mac ni cuenta de pago
-
-El mismo modelo que usa Velora: **el `.ipa` se distribuye sin firmar y cada
-persona lo firma con su Apple ID**. Apple ID gratuito = 7 días por firma;
-cuenta de 99 €/año = 12 meses.
-
-| Job (manual, `package_ipa = true`) | Artefacto | Peso | Qué reproduce |
-|---|---|---|---|
-| `IPA sin firmar (Sideloadly)` | `PolliStream-unsigned-ipa-<n>` | ~0,4 MB | HLS/MP4 con AVPlayer; `.ts` si AVPlayer lo demuxa |
-| `IPA sin firmar con VLCKit` | `PolliStream-vlc-ipa-<n>` | ~16,4 MB | Todo lo anterior + MKV/AVI/WebM/FLV y respaldo VLC |
-
-Pasos, límites y errores típicos en `docs/08-PROBAR-EN-IPHONE.md`.
 
 ## Cómo compilar en un Mac
 
@@ -101,8 +86,6 @@ Verificado contra la cuenta demo:
 - **PiP/AirPlay**: funcionan con AVPlayer. Si el contenido cae al motor VLC
   (MKV/AVI o `.ts` que AVPlayer no demuxa), no hay PiP ni AirPlay.
 - **Chromecast / Roku / DLNA**: no portados en esta entrega.
-- **Distribución**: `.ipa` sin firmar, modelo Velora. Apple ID gratuito = 7 días
-  por firma; 99 €/año = 12 meses. Nunca se publica en la App Store.
 
 ## Credenciales
 
